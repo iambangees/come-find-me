@@ -1,9 +1,11 @@
 /* Come Find Me — temporary, mutual, consent-first live location.
-   Location travels phone-to-phone over WebRTC (PeerJS signalling only
-   introduces the peers). Nothing is stored on a server. */
+   Location travels phone-to-phone over WebRTC when the networks allow it
+   (multi-STUN ICE). If carrier NAT blocks the direct path, an ephemeral
+   relay carries positions briefly and deletes them after — the UI always
+   says which transport is live. No location history is ever stored. */
 (function () {
   "use strict";
-  var G = window.CFMGeo, I = window.CFMIcons;
+  var G = window.CFMGeo, I = window.CFMIcons, C = window.CFMConn;
   function $(id) { return document.getElementById(id); }
   I.hydrate(document);
 
@@ -13,8 +15,14 @@
     name: localStorage.getItem("cfm-name") || "",
     colour: localStorage.getItem("cfm-colour") || COLOURS[0],
     expiryMin: 60,
-    code: null, startedAt: null,
-    peer: null, conn: null, connected: false,
+    code: null, token: null, startedAt: null,
+    peer: null, conn: null, connected: false, // connected = P2P data channel open
+    connState: "idle", transport: null,      // 'p2p' | 'relay' | null
+    themPeerId: null, lastSeenAt: null, seenOther: false,
+    dialAttempt: 0, dialTimer: null, dialTimeout: null,
+    heartbeatTimer: null, fallbackTimer: null,
+    relayActive: false, relayTimer: null, relaySeenAt: null,
+    sessionStartAt: null, ended: false,
     me: null, them: null,  // {lat,lng,acc,speed,ts,name,colour}
     themName: "Friend", themColour: COLOURS[1],
     watchId: null, demoTimer: null, tickTimer: null, vibTimer: null,
@@ -110,7 +118,7 @@
     if (state.wakeLock) { state.wakeLock.release().catch(function () {}); state.wakeLock = null; }
   }
 
-  /* ---------- PeerJS ---------- */
+  /* ---------- connection v2: P2P first, relay fallback ---------- */
   function loadPeerJS() {
     if (typeof Peer !== "undefined") return Promise.resolve();
     var urls = ["peerjs.min.js",
@@ -127,80 +135,331 @@
       })();
     });
   }
+  function makeToken() {
+    var bytes = new Uint8Array(16);
+    (window.crypto || {}).getRandomValues
+      ? crypto.getRandomValues(bytes)
+      : bytes.forEach(function (_, i) { bytes[i] = Math.floor(Math.random() * 256); });
+    return C.tokenFromBytes(bytes);
+  }
+  function setConnState(event) {
+    state.connState = C.nextConnState(state.connState, event);
+    renderConn();
+  }
+  function renderConn() {
+    var label = C.connLabel(state.connState, state.themName);
+    setConn(label.text, label.tone === "ok", label.sub);
+    var ws = $("waitStatus");
+    if (ws && !$("screenWait").classList.contains("hidden"))
+      ws.innerHTML = '<span class="pulse-dot"></span> ' + label.text +
+        (state.relayActive ? " Relay backup is on." : "");
+  }
   function send(msg) {
     if (state.conn && state.conn.open) { try { state.conn.send(msg); } catch (e) {} }
   }
   function sendHello() {
     send({ t: "hello", name: myName(), colour: state.colour,
-      expiryMin: state.expiryMin, startedAt: state.startedAt });
+      expiryMin: state.expiryMin, startedAt: state.startedAt,
+      peerId: state.peer && state.peer.id });
     if (state.me) sendLoc();
   }
   function sendLoc() {
     if (!state.me) return;
-    send({ t: "loc", lat: state.me.lat, lng: state.me.lng, acc: state.me.acc,
-      speed: state.me.speed, ts: state.me.ts });
+    if (state.connected) {
+      send({ t: "loc", lat: state.me.lat, lng: state.me.lng, acc: state.me.acc,
+        speed: state.me.speed, ts: state.me.ts });
+    } else if (state.relayActive) {
+      relayPost(); // throttled inside
+    }
+  }
+  function onPeerMessage(msg) {
+    if (!msg || !msg.t) return;
+    state.lastSeenAt = Date.now();
+    if (msg.t === "hello") {
+      state.seenOther = true;
+      state.themName = msg.name || "Friend";
+      state.themColour = msg.colour || COLOURS[1];
+      if (msg.peerId) state.themPeerId = msg.peerId;
+      if (state.mode === "guest" && msg.startedAt) {
+        state.startedAt = msg.startedAt; state.expiryMin = msg.expiryMin || state.expiryMin;
+        persistSession();
+      }
+      refreshPeople(); renderConn();
+      toast(state.themName + " joined");
+    } else if (msg.t === "loc") {
+      state.seenOther = true;
+      state.them = { lat: msg.lat, lng: msg.lng, acc: msg.acc, speed: msg.speed, ts: msg.ts || Date.now() };
+      onPositions();
+    } else if (msg.t === "ping") {
+      send({ t: "pong", ts: Date.now() });
+    } else if (msg.t === "end") {
+      toast(state.themName + " ended the session");
+      endSession(false);
+    }
   }
   function wireConn(conn) {
+    if (state.conn && state.conn !== conn && state.conn.open) {
+      try { conn.close(); } catch (e) {} // already have a live channel
+      return;
+    }
     state.conn = conn;
     conn.on("open", function () {
-      state.connected = true; setConn("Connected — sharing live", true);
+      clearTimeout(state.dialTimeout);
+      state.connected = true;
+      state.transport = "p2p";
+      state.dialAttempt = 0;
+      state.lastSeenAt = Date.now();
+      setConnState("conn-open");
+      stopRelay(); // direct wins: stop posting positions to the relay
       sendHello();
       if (state.mode === "host") enterLive();
     });
-    conn.on("data", function (msg) {
-      if (!msg || !msg.t) return;
-      if (msg.t === "hello") {
-        state.themName = msg.name || "Friend";
-        state.themColour = msg.colour || COLOURS[1];
-        if (state.mode === "guest" && msg.startedAt) {
-          state.startedAt = msg.startedAt; state.expiryMin = msg.expiryMin || state.expiryMin;
-        }
-        refreshPeople(); toast(state.themName + " joined");
-      } else if (msg.t === "loc") {
-        state.them = { lat: msg.lat, lng: msg.lng, acc: msg.acc, speed: msg.speed, ts: msg.ts || Date.now() };
-        onPositions();
-      } else if (msg.t === "end") {
-        toast(state.themName + " ended the session");
-        endSession(false);
-      }
-    });
+    conn.on("data", onPeerMessage);
     conn.on("close", function () {
+      if (state.conn === conn) state.conn = null;
+      if (state.ended || state.mode === "demo") return;
+      var wasConnected = state.connected;
       state.connected = false;
-      setConn("Connection lost — trying to reconnect…", false);
-      if (state.mode === "guest" && state.code) setTimeout(dialHost, 2500);
+      if (state.transport === "p2p") state.transport = null;
+      if (wasConnected || state.seenOther) setConnState("conn-close");
+      startRelay(); // keep the session alive while P2P retries
+      scheduleDial();
     });
-    conn.on("error", function () { setConn("Connection problem — retrying…", false); });
+    conn.on("error", function () { /* close handler drives recovery */ });
   }
-  function dialHost() {
-    if (!state.peer || state.peer.destroyed || state.connected) return;
-    wireConn(state.peer.connect(G.peerIdFromCode(state.code), { reliable: true }));
+  function dialTargetId() {
+    if (state.mode === "guest") return G.peerIdFromCode(state.code);
+    return state.themPeerId; // host can dial back once guest said hello
+  }
+  function dial() {
+    if (state.ended || state.connected || !state.peer || state.peer.destroyed) return;
+    var target = dialTargetId();
+    if (!target) return;
+    try { wireConn(state.peer.connect(target, { reliable: true })); }
+    catch (e) { scheduleDial(); return; }
+    clearTimeout(state.dialTimeout);
+    state.dialTimeout = setTimeout(function () {
+      if (!state.connected && state.conn) {
+        try { state.conn.close(); } catch (e) {} // close handler reschedules
+      }
+    }, C.DIAL_TIMEOUT_MS);
+  }
+  function scheduleDial() {
+    if (state.ended || state.connected || state.mode === "demo") return;
+    clearTimeout(state.dialTimer);
+    var wait = C.backoffMs(state.dialAttempt++, Math.random());
+    state.dialTimer = setTimeout(dial, wait);
   }
   function friendlyPeerError(err) {
     var type = err && err.type;
-    if (type === "peer-unavailable") return "That code isn't live. Check it, or ask them to start a new session.";
-    if (type === "unavailable-id") return "That code was just taken — tap Come find me again for a fresh one.";
-    if (type === "network" || type === "server-error") return "Signalling unreachable. Check your data and retry.";
-    return "Connection error. Check your data and retry.";
+    if (type === "peer-unavailable") return "They haven't opened the session yet — still trying…";
+    if (type === "unavailable-id") return "Reclaiming your session code…";
+    if (type === "network" || type === "server-error") return "Signalling unreachable — retrying. Check your data.";
+    return "Connection hiccup — retrying…";
+  }
+  function createPeer(id) {
+    var peer = id ? new Peer(id, C.peerOptions()) : new Peer(C.peerOptions());
+    state.peer = peer;
+    peer.on("open", function () {
+      state.dialAttempt = 0;
+      if (state.mode === "guest") { enterLive(); dial(); }
+      if (state.mode === "host" && state.seenOther) dial();
+      renderConn();
+    });
+    peer.on("connection", function (conn) { wireConn(conn); });
+    peer.on("disconnected", function () {
+      if (!state.ended && state.peer && !state.peer.destroyed) {
+        try { state.peer.reconnect(); } catch (e) {}
+      }
+    });
+    peer.on("error", function (err) {
+      if (state.ended) return;
+      var type = err && err.type;
+      if (type === "peer-unavailable") {
+        // Host not up yet (or refreshed): keep retrying, relay covers us.
+        if (!state.seenOther) setConnState("timeout");
+        startRelay();
+        scheduleDial();
+      } else if (type === "unavailable-id") {
+        // Refresh rejoin: old registration may linger. Retry with backoff.
+        toast(friendlyPeerError(err));
+        var retryId = id;
+        setTimeout(function () {
+          if (!state.ended && state.mode === "host") createPeer(retryId);
+        }, C.backoffMs(state.dialAttempt++, Math.random()));
+      } else if (type === "network" || type === "server-error" || type === "socket-error" || type === "socket-closed") {
+        toast(friendlyPeerError(err));
+        startRelay();
+        setTimeout(function () {
+          if (state.ended) return;
+          if (state.peer && !state.peer.destroyed) {
+            try { state.peer.reconnect(); } catch (e) {}
+          }
+          scheduleDial();
+        }, C.backoffMs(state.dialAttempt++, Math.random()));
+      }
+    });
+    return peer;
+  }
+  function startHeartbeat() {
+    clearInterval(state.heartbeatTimer);
+    state.heartbeatTimer = setInterval(function () {
+      if (state.ended || state.mode === "demo") return;
+      if (state.connected) send({ t: "ping", ts: Date.now() });
+      if (state.seenOther && C.isStale(state.lastSeenAt, Date.now()) &&
+          state.transport === "p2p") {
+        // Channel looks open but nobody's home: force recovery.
+        state.connected = false; state.transport = null;
+        if (state.conn) { try { state.conn.close(); } catch (e) {} }
+        setConnState("stale");
+        startRelay();
+        scheduleDial();
+      }
+    }, C.HEARTBEAT_MS);
+  }
+  function armFallback() {
+    clearTimeout(state.fallbackTimer);
+    state.fallbackTimer = setTimeout(function () {
+      if (C.shouldStartRelay({ mode: state.mode, relayActive: state.relayActive,
+          p2pConnected: state.connected, startedAt: state.sessionStartAt,
+          now: Date.now() })) startRelay();
+    }, C.FALLBACK_AFTER_MS);
+  }
+
+  /* ---------- relay fallback client ---------- */
+  var relayPostInFlight = false, lastRelayPostAt = 0;
+  function relayFetch(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ "Content-Type": "application/json",
+      "x-cfm-token": state.token || "" }, opts.headers || {});
+    return fetch(C.RELAY_BASE + path, opts).then(function (r) {
+      return r.json().catch(function () { return { ok: false }; })
+        .then(function (j) { j._status = r.status; return j; });
+    });
+  }
+  function startRelay() {
+    if (state.relayActive || state.ended || state.mode === "demo" || !state.code) return;
+    state.relayActive = true;
+    renderConn();
+    relayFetch("/api/session", { method: "POST", body: JSON.stringify({
+      code: state.code, token: state.token, expiryMin: state.expiryMin }) })
+      .catch(function () { /* poll loop keeps trying; UI never claims relay until it answers */ });
+    relayCycle();
+    clearInterval(state.relayTimer);
+    state.relayTimer = setInterval(relayCycle, C.RELAY_POLL_MS);
+  }
+  function stopRelay() {
+    state.relayActive = false;
+    clearInterval(state.relayTimer);
+    if (state.transport === "relay") state.transport = null;
+  }
+  function relayPost() {
+    if (!state.relayActive || relayPostInFlight) return;
+    if (Date.now() - lastRelayPostAt < 2000) return;
+    lastRelayPostAt = Date.now();
+    relayPostInFlight = true;
+    var payload = C.relayPayload({
+      code: state.code, mode: state.mode, token: state.token,
+      name: myName(), colour: state.colour,
+      startedAt: state.startedAt, expiryMin: state.expiryMin, me: state.me
+    }, state.seenOther);
+    relayFetch("/api/pos", { method: "POST", body: JSON.stringify(payload) })
+      .catch(function () {})
+      .then(function () { relayPostInFlight = false; });
+  }
+  function relayCycle() {
+    if (!state.relayActive || state.ended) return;
+    relayPost();
+    relayFetch("/api/pos?code=" + encodeURIComponent(state.code) +
+        "&role=" + state.mode, { method: "GET" })
+      .then(function (j) {
+        if (!j || !j.ok) return;
+        if (j.ended) {
+          toast(state.themName + " ended the session");
+          endSession(false);
+          return;
+        }
+        var other = j.other;
+        if (!other) return;
+        state.lastSeenAt = Date.now();
+        state.relaySeenAt = Date.now();
+        if (!state.seenOther) {
+          state.seenOther = true;
+          toast((other.name || "Friend") + " joined");
+        }
+        state.themName = other.name || state.themName;
+        state.themColour = other.colour || state.themColour;
+        if (state.mode === "guest" && other.startedAt) {
+          state.startedAt = other.startedAt;
+          state.expiryMin = other.expiryMin || state.expiryMin;
+          persistSession();
+        }
+        refreshPeople();
+        if (other.lat != null && other.lng != null) {
+          state.them = { lat: other.lat, lng: other.lng, acc: other.acc,
+            speed: other.speed, ts: other.posTs || other.receivedAt };
+        }
+        if (!state.connected) {
+          state.transport = "relay";
+          setConnState("relay-ok");
+          if (state.mode === "host") enterLive();
+          onPositions();
+        }
+      })
+      .catch(function () { /* relay unreachable: P2P retries continue */ });
+  }
+  function relayEnd() {
+    if (!state.code || !state.token) return;
+    relayFetch("/api/end", { method: "POST", body: JSON.stringify({
+      code: state.code, role: state.mode, token: state.token }) })
+      .catch(function () {});
   }
 
   /* ---------- session lifecycle ---------- */
-  function beginSession(mode, code) {
-    state.mode = mode; state.code = code;
-    state.startedAt = Date.now();
+  function persistSession() {
+    if (state.mode === "demo" || !state.code) return;
+    try {
+      localStorage.setItem("cfm-session", C.serializeSession({
+        mode: state.mode, code: state.code, token: state.token,
+        startedAt: state.startedAt, expiryMin: state.expiryMin }));
+    } catch (e) {}
+  }
+  function clearPersisted() {
+    try { localStorage.removeItem("cfm-session"); } catch (e) {}
+    var b = $("rejoinBanner"); if (b) b.classList.add("hidden");
+  }
+  function beginSession(mode, code, token, startedAt, expiryMin) {
+    state.mode = mode; state.code = code; state.token = token || null;
+    state.startedAt = startedAt || Date.now();
+    if (expiryMin) state.expiryMin = expiryMin;
+    state.sessionStartAt = Date.now();
+    state.ended = false; state.seenOther = false; state.lastSeenAt = null;
+    state.transport = null; state.connected = false; state.dialAttempt = 0;
+    state.themPeerId = null; state.relayActive = false;
+    state.connState = mode === "host" ? "waiting" : mode === "demo" ? "demo" : "connecting";
     state.arrived = false; state.arrivalDismissed = false; state.prevDist = null;
     state.route = null; state.lastRouteAt = 0;
     keepAwake();
     clearInterval(state.tickTimer);
     state.tickTimer = setInterval(tick, 1000);
+    if (mode !== "demo") { persistSession(); startHeartbeat(); armFallback(); }
+    renderConn();
   }
   function endSession(notifyPeer) {
-    if (notifyPeer) send({ t: "end" });
-    stopWatching();
-    clearInterval(state.demoTimer); clearInterval(state.tickTimer); clearInterval(state.vibTimer);
+    if (notifyPeer) { send({ t: "end" }); relayEnd(); }
+    state.ended = true;
+    stopWatching(); stopRelay();
+    clearInterval(state.demoTimer); clearInterval(state.tickTimer);
+    clearInterval(state.vibTimer); clearInterval(state.heartbeatTimer);
+    clearTimeout(state.dialTimer); clearTimeout(state.dialTimeout);
+    clearTimeout(state.fallbackTimer);
     if (state.conn) { try { state.conn.close(); } catch (e) {} }
     if (state.peer) { try { state.peer.destroy(); } catch (e) {} }
     state.peer = null; state.conn = null; state.connected = false;
     state.me = null; state.them = null; state.mode = null; state.route = null;
+    state.code = null; state.token = null; state.transport = null;
+    state.connState = "idle"; state.seenOther = false;
+    clearPersisted();
     releaseAwake();
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     $("radarOverlay").classList.add("hidden");
@@ -220,34 +479,36 @@
     refreshStatuses();
   }
 
-  /* ---------- host ---------- */
+  /* ---------- host / guest ---------- */
+  function showWait(code, token) {
+    $("shareCode").textContent = code;
+    var link = location.origin + location.pathname + "?join=" + code + "&t=" + token;
+    state.shareLink = link;
+    $("qrBox").innerHTML = "";
+    try { new QRCode($("qrBox"), { text: link, width: 176, height: 176 }); }
+    catch (e) { $("qrBox").textContent = link; }
+    show("screenWait");
+    renderConn();
+  }
+  function watchAndShare() {
+    startWatching(function (fix) { state.me = fix; sendLoc(); onPositions(); },
+      function (msg) { toast(msg); });
+  }
+  async function startHost(existing) {
+    await loadPeerJS();
+    var code = existing ? existing.code : G.makeCode();
+    var token = existing ? existing.token : makeToken();
+    beginSession("host", code, token,
+      existing ? existing.startedAt : null,
+      existing ? existing.expiryMin : null);
+    showWait(code, token);
+    watchAndShare();
+    createPeer(G.peerIdFromCode(code));
+  }
   $("btnHost").onclick = async function () {
     this.disabled = true;
-    try {
-      await loadPeerJS();
-      var code = G.makeCode();
-      beginSession("host", code);
-      state.peer = new Peer(G.peerIdFromCode(code));
-      state.peer.on("open", function () {
-        $("shareCode").textContent = code;
-        var link = location.origin + location.pathname + "?join=" + code;
-        state.shareLink = link;
-        $("qrBox").innerHTML = "";
-        try { new QRCode($("qrBox"), { text: link, width: 176, height: 176 }); }
-        catch (e) { $("qrBox").textContent = link; }
-        $("waitStatus").innerHTML = '<span class="pulse-dot"></span> Listening for them to join…';
-        show("screenWait");
-        startWatching(function (fix) { state.me = fix; sendLoc(); onPositions(); },
-          function (msg) { toast(msg); });
-      });
-      state.peer.on("connection", function (conn) { wireConn(conn); });
-      state.peer.on("disconnected", function () { if (state.peer) state.peer.reconnect(); });
-      state.peer.on("error", function (err) {
-        toast(friendlyPeerError(err));
-        if (!$("screenLive").classList.contains("hidden")) return;
-        endSession(false);
-      });
-    } catch (e) { toast(e.message); }
+    try { await startHost(null); }
+    catch (e) { toast(e.message); endSession(false); }
     this.disabled = false;
   };
   $("btnCopyLink").onclick = async function () {
@@ -263,27 +524,28 @@
   $("btnCancelWait").onclick = function () { endSession(true); };
   $("btnWaitBack").onclick = function () { endSession(true); };
 
-  /* ---------- guest ---------- */
-  async function join(code) {
+  async function startGuest(code, token, existing) {
+    await loadPeerJS();
+    beginSession("guest", code, token,
+      existing ? existing.startedAt : null,
+      existing ? existing.expiryMin : null);
+    enterLive();
+    watchAndShare();
+    createPeer(null);
+  }
+  async function join(code, token) {
     code = G.normalizeCode(code);
     if (!G.isValidCode(code)) { toast("Enter the full 6-letter code"); return; }
+    if (!C.isValidToken(token)) {
+      toast("Open the full invite link they sent — the code alone can't join safely.");
+      return;
+    }
     $("btnJoin").disabled = true;
-    try {
-      await loadPeerJS();
-      beginSession("guest", code);
-      state.peer = new Peer();
-      state.peer.on("open", function () { enterLive(); dialHost(); });
-      state.peer.on("disconnected", function () { if (state.peer) state.peer.reconnect(); });
-      state.peer.on("error", function (err) {
-        toast(friendlyPeerError(err));
-        if (err && err.type === "peer-unavailable") endSession(false);
-      });
-      startWatching(function (fix) { state.me = fix; sendLoc(); onPositions(); },
-        function (msg) { toast(msg); });
-    } catch (e) { toast(e.message); }
+    try { await startGuest(code, token, null); }
+    catch (e) { toast(e.message); endSession(false); }
     $("btnJoin").disabled = false;
   }
-  $("btnJoin").onclick = function () { join($("joinCode").value); };
+  $("btnJoin").onclick = function () { join($("joinCode").value, state.inviteToken); };
   $("joinCode").addEventListener("input", function () {
     this.value = G.normalizeCode(this.value);
   });
@@ -294,7 +556,7 @@
     state.themName = "Demo friend"; state.themColour = COLOURS[1];
     $("demoBadge").classList.remove("hidden");
     enterLive();
-    setConn("Demo mode — simulated friend", true);
+    renderConn();
     var started = false;
     function startDemo(you) {
       if (started) return; started = true;
@@ -364,8 +626,7 @@
     ensureMap();
     fittedOnce = false;
     refreshPeople();
-    setConn(state.mode === "demo" ? "Demo mode — simulated friend" :
-      state.connected ? "Connected — sharing live" : "Connecting…", state.connected);
+    renderConn();
   }
   function upsertMarker(which, pos, colour, label) {
     var marker = which === "me" ? meMarker : themMarker;
@@ -456,10 +717,14 @@
   }
 
   /* ---------- live updates ---------- */
-  function setConn(text, ok) {
+  function setConn(text, ok, sub) {
     var el = $("connStatus");
-    el.textContent = text;
-    el.className = "conn " + (ok ? "ok" : "bad");
+    el.innerHTML = '<span class="conn-dot"></span>';
+    el.appendChild(document.createTextNode(text));
+    el.className = "conn " + (ok ? "ok" : state.connState === "connecting" ||
+      state.connState === "waiting" ? "wait" : "bad");
+    var subEl = $("connSub");
+    if (subEl) subEl.textContent = sub || "";
   }
   function refreshPeople() {
     $("meName").textContent = myName();
@@ -593,20 +858,53 @@
   };
   $("btnArrivalEnd").onclick = function () { endSession(true); };
 
-  /* ---------- deep link + PWA ---------- */
+  /* ---------- deep link, refresh rejoin + PWA ---------- */
   var params = new URLSearchParams(location.search);
   var joinParam = params.get("join");
+  state.inviteToken = params.get("t") || null;
   if (joinParam) {
     $("joinCode").value = G.normalizeCode(joinParam);
-    $("joinHint").textContent = "Code filled from your link. Tap Join — you'll both see each other, and either of you can end it anytime.";
+    $("joinHint").textContent = C.isValidToken(state.inviteToken)
+      ? "Invite link recognised. Tap Join — you'll both see each other, and either of you can end it anytime."
+      : "This link is missing its invite key. Ask them to share the full link again.";
+  }
+  // Refresh / accidental close: offer to rejoin the same session.
+  var savedSession = null;
+  try { savedSession = C.parseSession(localStorage.getItem("cfm-session"), Date.now()); }
+  catch (e) {}
+  if (savedSession && !joinParam) {
+    var remain = G.formatCountdown(
+      G.sessionRemainingMs(savedSession.startedAt, savedSession.expiryMin, Date.now()));
+    $("rejoinText").textContent = "Session " + savedSession.code + " is still open (" +
+      remain + "). Rejoin where you left off?";
+    $("rejoinBanner").classList.remove("hidden");
+    $("btnRejoin").onclick = async function () {
+      $("rejoinBanner").classList.add("hidden");
+      try {
+        if (savedSession.mode === "host") await startHost(savedSession);
+        else await startGuest(savedSession.code, savedSession.token, savedSession);
+      } catch (e) { toast(e.message); endSession(false); }
+    };
+    $("btnDiscardSession").onclick = function () { clearPersisted(); };
+  } else if (!savedSession) {
+    try { localStorage.removeItem("cfm-session"); } catch (e) {}
   }
   if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {
     navigator.serviceWorker.register("sw.js").catch(function () {});
   }
   document.addEventListener("visibilitychange", function () {
-    if (!document.hidden && state.mode) { keepAwake(); sendLoc(); }
+    if (!document.hidden && state.mode) {
+      keepAwake(); sendLoc();
+      if (!state.connected && state.mode !== "demo") { dial(); relayCycle(); }
+    }
+  });
+  window.addEventListener("online", function () {
+    if (state.mode && state.mode !== "demo" && !state.connected) {
+      dial(); relayCycle();
+    }
   });
 
   /* test hooks */
-  window.__cfm = { state: state, onPositions: onPositions, endSession: endSession };
+  window.__cfm = { state: state, onPositions: onPositions, endSession: endSession,
+    startRelay: startRelay, dial: dial, join: join };
 })();

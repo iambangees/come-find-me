@@ -1,7 +1,8 @@
 /* Come Find Me service worker — app shell cache. Map tiles, routing and
    PeerJS signalling always go to the network. */
-const CACHE = "come-find-me-v1";
+const CACHE = "come-find-me-v2";
 const ASSETS = ["./", "./index.html", "./style.css", "./app.js", "./geo.js",
+  "./connection.js",
   "./icons.js", "./leaflet.js", "./leaflet.css", "./peerjs.min.js",
   "./qrcode.min.js", "./manifest.webmanifest", "./icon-192.png",
   "./icon-512.png", "./apple-touch-icon.png", "./banner.png"];

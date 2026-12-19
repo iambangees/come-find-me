@@ -1,0 +1,19 @@
+# Come Find Me relay — Cloudflare Worker config.
+# Deployed via Workers Builds (Git-connected): push to main auto-deploys,
+# ONCE the come-find-me repo is added to the Cloudflare GitHub App
+# (github.com/settings/installations — "Only select repositories").
+# Never hand-paste relay/worker.js into the dashboard editor (code drifts).
+# No KV namespace needed: the relay Durable Object holds positions in
+# memory only and wipes them on end/expiry.
+name = "come-find-me-relay"
+main = "relay/worker.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "ComeFindMeRelay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ComeFindMeRelay"]

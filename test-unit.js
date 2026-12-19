@@ -113,5 +113,70 @@ ok("no reroute when still",
 ok("reroute after 2 min regardless",
   G.shouldReroute(1000, lagos, ikeja, 200000, lagos, ikeja) === true);
 
+// ---- connection v2 ----
+const C = require("./site/connection.js");
+ok("ICE has multiple STUN", C.ICE_SERVERS.length >= 4 &&
+  C.ICE_SERVERS.every(s => s.urls.startsWith("stun:")));
+ok("ICE includes Google + Cloudflare STUN",
+  C.ICE_SERVERS.some(s => s.urls.includes("stun.l.google.com")) &&
+  C.ICE_SERVERS.some(s => s.urls.includes("stun.cloudflare.com")));
+ok("no dead TURN shipped", !C.ICE_SERVERS.some(s => s.urls.startsWith("turn")));
+ok("peerOptions carries ICE config",
+  C.peerOptions().config.iceServers === C.ICE_SERVERS);
+ok("backoff 1s,2s,4s,8s then cap 15s",
+  C.backoffMs(0) === 1000 && C.backoffMs(1) === 2000 &&
+  C.backoffMs(2) === 4000 && C.backoffMs(3) === 8000 &&
+  C.backoffMs(10) === 15000);
+ok("backoff jitter bounded", C.backoffMs(0, 0.999) >= 1000 && C.backoffMs(0, 0.999) < 1500);
+
+// state machine
+ok("connecting -> p2p", C.nextConnState("connecting", "conn-open") === "connected-p2p");
+ok("connecting -> relay", C.nextConnState("connecting", "relay-ok") === "connected-relay");
+ok("relay upgrades to p2p", C.nextConnState("connected-relay", "conn-open") === "connected-p2p");
+ok("p2p drop -> reconnecting", C.nextConnState("connected-p2p", "conn-close") === "reconnecting");
+ok("stale -> reconnecting", C.nextConnState("connected-p2p", "stale") === "reconnecting");
+ok("reconnecting -> relay", C.nextConnState("reconnecting", "relay-ok") === "connected-relay");
+ok("waiting -> p2p", C.nextConnState("waiting", "conn-open") === "connected-p2p");
+ok("unknown event stays", C.nextConnState("connected-p2p", "bogus") === "connected-p2p");
+ok("relay label discloses relay", /via relay/.test(C.connLabel("connected-relay").text) &&
+  /deleted/.test(C.connLabel("connected-relay").sub));
+ok("p2p label says direct", /directly/.test(C.connLabel("connected-p2p").text));
+ok("reconnecting label plain", /reconnecting/.test(C.connLabel("reconnecting").text));
+
+// fallback timing
+const t1 = 5000000;
+ok("no relay before 12s", !C.shouldStartRelay({ mode: "guest", relayActive: false,
+  p2pConnected: false, startedAt: t1, now: t1 + 11000 }));
+ok("relay at 12s without P2P", C.shouldStartRelay({ mode: "guest", relayActive: false,
+  p2pConnected: false, startedAt: t1, now: t1 + 12000 }));
+ok("no relay when P2P connected", !C.shouldStartRelay({ mode: "guest", relayActive: false,
+  p2pConnected: true, startedAt: t1, now: t1 + 60000 }));
+ok("no relay in demo", !C.shouldStartRelay({ mode: "demo", relayActive: false,
+  p2pConnected: false, startedAt: t1, now: t1 + 60000 }));
+ok("stale detection", C.isStale(t1, t1 + 14000) && !C.isStale(t1, t1 + 5000) && !C.isStale(null, t1));
+
+// token + persistence
+ok("token from bytes hex", C.tokenFromBytes([0, 255, 16]) === "00ff10");
+const tok = C.tokenFromBytes(new Array(16).fill(171));
+ok("token valid shape", C.isValidToken(tok) && !C.isValidToken("xyz"));
+const saved = C.serializeSession({ mode: "guest", code: "ABC234", token: tok,
+  startedAt: t1, expiryMin: 60 });
+ok("session round-trips", C.parseSession(saved, t1 + 60000).code === "ABC234");
+ok("expired session rejected", C.parseSession(saved, t1 + 61 * 60000) === null);
+ok("garbage session rejected", C.parseSession("{nope", t1) === null &&
+  C.parseSession(JSON.stringify({ mode: "host", code: "ABC234", token: "bad",
+    startedAt: t1, expiryMin: 60 }), t1) === null);
+ok("persisted session has no position", !/lat|lng/.test(saved));
+
+// relay payload privacy gate
+const fakeState = { code: "ABC234", mode: "host", token: tok, name: "Bangees",
+  colour: "#2dd4bf", startedAt: t1, expiryMin: 60,
+  me: { lat: 6.5, lng: 3.3, acc: 9, speed: 0, ts: t1 } };
+ok("presence-only before other seen", C.relayPayload(fakeState, false).lat === undefined);
+ok("position included after other seen", C.relayPayload(fakeState, true).lat === 6.5);
+ok("fresh relay pos window", C.isFreshRelayPos({ receivedAt: t1 }, t1 + 5000) &&
+  !C.isFreshRelayPos({ receivedAt: t1 }, t1 + 30000));
+ok("other role flips", C.otherRole("host") === "guest" && C.otherRole("guest") === "host");
+
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
