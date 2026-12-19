@@ -30,7 +30,7 @@
 const CODE_RE = /^[A-Z0-9]{6}$/;
 const TOKEN_RE = /^[a-f0-9]{32}$/;
 const POS_TTL_MS = 90_000;
-const MIN_POST_GAP_MS = 1_500;
+const MIN_POST_GAP_MS = 800;
 const MAX_BODY = 2048;
 
 function json(body, status = 200) {
@@ -116,9 +116,12 @@ export class RelaySession {
       acc: Number.isFinite(p.acc) ? p.acc : null,
       speed: Number.isFinite(p.speed) ? p.speed : null,
       posTs: Number(p.posTs) || null,
+      peerId: typeof p.peerId === "string" ? p.peerId.slice(0, 64) : null,
       receivedAt: now,
     };
-    return { status: 200, body: { ok: true } };
+    const other = this.pos[p.role === "host" ? "guest" : "host"];
+    const fresh = other && (now - other.receivedAt) <= POS_TTL_MS ? other : null;
+    return { status: 200, body: { ok: true, other: fresh, ended: this.ended } };
   }
 
   async getOther(role, token, now) {
@@ -189,7 +192,7 @@ export default {
     if (request.method === "OPTIONS") return json({ ok: true });
     const url = new URL(request.url);
     if (url.pathname === "/")
-      return json({ ok: true, service: "come-find-me-relay", version: 2 });
+      return json({ ok: true, service: "come-find-me-relay", version: 3 });
     // Route to the Durable Object for this session code.
     let code = url.searchParams.get("code") || "";
     if (request.method === "POST") {

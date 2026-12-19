@@ -148,7 +148,7 @@ function makeRelaySim(seedOther) {
     page.on("request", req => {
       const url = req.url();
       if (url.startsWith(base)) return req.continue();
-      if (url.includes("come-find-me-relay")) return relaySim.handle(req);
+      if (url.includes("come-find-me-relay") || url.includes("come-find-me-api")) return relaySim.handle(req);
       if (url.includes("tile.openstreetmap.org"))
         return req.respond({ status: 200, contentType: "image/png", body: blankPng });
       if (url.includes("routing.openstreetmap.de"))
@@ -167,17 +167,19 @@ function makeRelaySim(seedOther) {
   {
     const relay = makeRelaySim(false);
     const page = await newPage(relay);
-    await page.goto(`${base}/?join=ABC234&t=${TOKEN}`, { waitUntil: "domcontentloaded" });
-    await sleep(400);
+    await page.goto(`${base}/`, { waitUntil: "domcontentloaded" });
     await page.evaluate(() => localStorage.setItem("cfm-mock-plan", '["open"]'));
-    await page.click("#btnJoin");
-    await sleep(1200);
+    await page.goto(`${base}/?join=ABC234&t=${TOKEN}`, { waitUntil: "domcontentloaded" });
+    await sleep(1600);
     const connText = await page.$eval("#connStatus", e => e.textContent);
     ok("P2P success shows direct", /Connected directly/.test(connText), connText);
     ok("ICE servers passed to PeerJS", await page.evaluate(() =>
       window.__peerOpts && window.__peerOpts.config.iceServers.length >= 4 &&
       window.__peerOpts.config.iceServers.some(s => s.urls.includes("cloudflare"))));
-    ok("relay untouched on P2P success", relay.calls.length === 0, relay.calls.join(","));
+    const relayCallsAtDirect = relay.calls.length;
+    await sleep(3000);
+    ok("relay stops once direct P2P live", relay.calls.length === relayCallsAtDirect,
+      relay.calls.join(","));
     ok("friend position received", await page.evaluate(() =>
       window.__cfm.state.them && Math.abs(window.__cfm.state.them.lat - 6.6018) < 0.001));
     ok("session persisted for rejoin", await page.evaluate(() =>
@@ -207,10 +209,9 @@ function makeRelaySim(seedOther) {
   {
     const relay = makeRelaySim(true);
     const page = await newPage(relay);
-    await page.goto(`${base}/?join=ABC234&t=${TOKEN}`, { waitUntil: "domcontentloaded" });
-    await sleep(400);
+    await page.goto(`${base}/`, { waitUntil: "domcontentloaded" });
     await page.evaluate(() => localStorage.setItem("cfm-mock-plan", '["unavailable"]'));
-    await page.click("#btnJoin");
+    await page.goto(`${base}/?join=ABC234&t=${TOKEN}`, { waitUntil: "domcontentloaded" });
     await sleep(3500);
     const connText = await page.$eval("#connStatus", e => e.textContent);
     const connSub = await page.$eval("#connSub", e => e.textContent);
@@ -218,8 +219,9 @@ function makeRelaySim(seedOther) {
     ok("relay use disclosed with deletion note", /deleted/.test(connSub), connSub);
     ok("friend position via relay", await page.evaluate(() =>
       window.__cfm.state.them && Math.abs(window.__cfm.state.them.lat - 6.6018) < 0.001));
-    ok("guest keeps retrying P2P in background",
-      await page.evaluate(() => window.__connectCalls >= 2));
+    ok("guest P2P retry scheduled in background (gentle while relay works)",
+      await page.evaluate(() => window.__connectCalls >= 1 &&
+        window.__cfm.state.dialTimer != null));
     ok("presence/position posted to relay", relay.calls.some(c => c.includes("POST /api/pos")));
     await page.screenshot({ path: path.join(__dirname, "test-screenshot-conn-relay.png") });
     ok("zero page errors (relay scenario)", page.errors.length === 0, page.errors.join(" | "));

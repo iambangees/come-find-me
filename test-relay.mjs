@@ -86,5 +86,15 @@ s4.wipe();
 r = await s4.getOther("guest", TOK, t0 + 2000);
 ok("wipe clears session", r.body.other === null && r.body.claimed === false);
 
+// v3: post returns the other side (one request post+poll), peerId passthrough
+const s5 = new RelaySession();
+await s5.claim(TOK, 60, t0);
+await s5.postPos({ role: "host", token: TOK, lat: 6.5, lng: 3.3, peerId: "host-peer-1" }, t0 + 1000);
+r = await s5.postPos({ role: "guest", token: TOK, lat: 6.6, lng: 3.4, peerId: "guest-peer-1" }, t0 + 2000);
+ok("post returns other side with peerId", r.body.other && r.body.other.lat === 6.5 &&
+  r.body.other.peerId === "host-peer-1");
+r = await s5.postPos({ role: "host", token: TOK, lat: 6.51, lng: 3.31 }, t0 + 2900);
+ok("900ms repost allowed (gap 800)", r.status === 200);
+
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

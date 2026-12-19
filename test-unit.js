@@ -145,10 +145,8 @@ ok("reconnecting label plain", /reconnecting/.test(C.connLabel("reconnecting").t
 
 // fallback timing
 const t1 = 5000000;
-ok("no relay before 12s", !C.shouldStartRelay({ mode: "guest", relayActive: false,
-  p2pConnected: false, startedAt: t1, now: t1 + 11000 }));
-ok("relay at 12s without P2P", C.shouldStartRelay({ mode: "guest", relayActive: false,
-  p2pConnected: false, startedAt: t1, now: t1 + 12000 }));
+ok("relay starts immediately (instant connect)", C.shouldStartRelay({ mode: "guest", relayActive: false,
+  p2pConnected: false, startedAt: t1, now: t1 }));
 ok("no relay when P2P connected", !C.shouldStartRelay({ mode: "guest", relayActive: false,
   p2pConnected: true, startedAt: t1, now: t1 + 60000 }));
 ok("no relay in demo", !C.shouldStartRelay({ mode: "demo", relayActive: false,
@@ -172,11 +170,20 @@ ok("persisted session has no position", !/lat|lng/.test(saved));
 const fakeState = { code: "ABC234", mode: "host", token: tok, name: "Bangees",
   colour: "#2dd4bf", startedAt: t1, expiryMin: 60,
   me: { lat: 6.5, lng: 3.3, acc: 9, speed: 0, ts: t1 } };
-ok("presence-only before other seen", C.relayPayload(fakeState, false).lat === undefined);
+ok("position posted from first relay post (token-gated)", C.relayPayload(fakeState, false).lat === 6.5);
 ok("position included after other seen", C.relayPayload(fakeState, true).lat === 6.5);
 ok("fresh relay pos window", C.isFreshRelayPos({ receivedAt: t1 }, t1 + 5000) &&
   !C.isFreshRelayPos({ receivedAt: t1 }, t1 + 30000));
 ok("other role flips", C.otherRole("host") === "guest" && C.otherRole("guest") === "host");
+
+// invite parsing (QR scan / link)
+const inv = C.parseInvite("https://iambangees.github.io/come-find-me/?join=abc234&t=" + tok);
+ok("parseInvite full link", inv && inv.code === "ABC234" && inv.token === tok);
+ok("parseInvite rejects junk", C.parseInvite("hello world") === null && C.parseInvite("") === null);
+ok("parseInvite rejects code-only", C.parseInvite("ABC234") === null);
+const dl = C.makeDiagLog(3);
+dl.add("a", t1); dl.add("b", t1); dl.add("c", t1); dl.add("d", t1);
+ok("diag log bounded ring", dl.lines().length === 3 && /d$/.test(dl.lines()[2]));
 
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

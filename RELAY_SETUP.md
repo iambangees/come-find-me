@@ -33,3 +33,25 @@ memory only and are wiped on session end/expiry.
 
 After this, every push to `main` auto-deploys the relay. Never hand-paste
 `relay/worker.js` into the dashboard editor (hand-entered code drifts).
+
+## Optional but recommended: relay mirror on vercel.app
+
+Some Nigerian carrier paths cannot reach `*.workers.dev` from a phone
+(seen before in this project family). The app already fails over to
+`https://come-find-me-api.vercel.app` after repeated relay failures.
+To make that mirror real (one-time, ~2 min in the browser):
+
+1. Vercel dashboard → Add New Project → import `iambangees/come-find-me`
+   (or create an empty project named exactly `come-find-me-api`).
+2. Add a rewrite/proxy so every path forwards to
+   `https://come-find-me-relay.iambangees.workers.dev` preserving method,
+   body and the `x-cfm-token` header (a tiny `api/[...path].js` proxy or
+   `vercel.json` rewrites to the workers.dev URL both work; rewrites are
+   simplest: `{ "rewrites": [{ "source": "/(.*)", "destination":
+   "https://come-find-me-relay.iambangees.workers.dev/$1" }] }`).
+3. Verify `https://come-find-me-api.vercel.app/` returns the relay health
+   JSON. No code change needed — the app picks it up automatically.
+
+Until the mirror exists, failover attempts simply fail and the app keeps
+retrying the primary; diagnostics (tap connection status) show which
+domain is being tried.
