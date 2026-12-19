@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Come Find Me — find each other, live</title>
+<meta name="description" content="Temporary, mutual, consent-first live location. Share a code, your person gets guided to you turn by turn. Nothing stored on a server.">
+<meta name="theme-color" content="#0b1220">
+<meta property="og:title" content="Come Find Me">
+<meta property="og:description" content="Find each other live — temporary, mutual, consent-first. Turn-by-turn guidance to your person.">
+<meta property="og:image" content="banner.png">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ============ HOME ============ -->
+<main id="screenHome" class="screen">
+  <header class="hero">
+    <div class="hero-mark" data-icon="pin" data-size="34"></div>
+    <h1>Come Find Me</h1>
+    <p class="tagline">Two people. One live map. Guided to each other, corner by corner.</p>
+    <div class="hero-badges">
+      <span class="badge"><span data-icon="shield" data-size="15"></span>Consent-first</span>
+      <span class="badge"><span data-icon="clock" data-size="15"></span>Temporary</span>
+      <span class="badge"><span data-icon="eyeOff" data-size="15"></span>No history stored</span>
+    </div>
+  </header>
+
+  <section class="card" aria-label="Your details">
+    <label class="field-label" for="nameInput">Your name</label>
+    <input id="nameInput" type="text" maxlength="24" placeholder="e.g. Bangees" autocomplete="name">
+    <label class="field-label">Your colour</label>
+    <div id="colourRow" class="colour-row" role="radiogroup" aria-label="Your colour"></div>
+    <label class="field-label">Session lasts</label>
+    <div id="expiryRow" class="chip-row" role="radiogroup" aria-label="Session length">
+      <button type="button" class="chip" data-expiry="15">15 min</button>
+      <button type="button" class="chip selected" data-expiry="60">1 hour</button>
+      <button type="button" class="chip" data-expiry="180">3 hours</button>
+    </div>
+  </section>
+
+  <button id="btnHost" class="btn-primary big">
+    <span data-icon="navigation" data-size="22"></span> Come find me
+  </button>
+  <p class="hint">Creates a code + link. Only the person you share it with can join, and sharing stops when the session ends.</p>
+
+  <section class="card" aria-label="Join a session">
+    <h2><span data-icon="key" data-size="19"></span> Joining someone?</h2>
+    <div class="join-row">
+      <input id="joinCode" type="text" maxlength="6" placeholder="CODE" autocapitalize="characters" autocomplete="off" aria-label="Session code">
+      <button id="btnJoin" class="btn-secondary">Join</button>
+    </div>
+    <p class="hint" id="joinHint">Enter the 6-letter code they shared with you. You'll both see each other — it's mutual.</p>
+  </section>
+
+  <button id="btnDemo" class="btn-ghost big">
+    <span data-icon="play" data-size="20"></span> Try the demo (solo)
+  </button>
+  <p class="hint">A simulated friend walks to you on the map, so you can see how it works alone. Clearly labelled, nothing shared.</p>
+
+  <section class="card honest" aria-label="How it works">
+    <h2><span data-icon="shield" data-size="19"></span> How it works, honestly</h2>
+    <ul>
+      <li>Location travels <strong>phone-to-phone</strong> (WebRTC). No server stores where you are; a free signalling service only introduces the two phones.</li>
+      <li>Both sides consent, both sides see each other. Either person can end it instantly.</li>
+      <li>Sessions expire on their own. No history, no tracking after.</li>
+      <li>Keep the screen on during a session — browsers pause GPS when the phone locks. Accuracy is usually 5–20 m in a city, and you need mobile data.</li>
+      <li>Routes come from OpenStreetMap. Always watch the real road, not just the screen.</li>
+    </ul>
+  </section>
+
+  <footer class="foot">
+    <a href="https://iambangees.github.io/bangees-hub/">More projects by Bangees →</a>
+  </footer>
+</main>
+
+<!-- ============ HOST WAITING ============ -->
+<main id="screenWait" class="screen hidden">
+  <header class="sub-head">
+    <button class="icon-btn" id="btnWaitBack" aria-label="Back"><span data-icon="x" data-size="20"></span></button>
+    <h2>Waiting for your person</h2>
+  </header>
+  <section class="card centre">
+    <p class="hint">Share this code or link. When they join, you'll both appear on the map.</p>
+    <div id="shareCode" class="share-code" aria-label="Session code">------</div>
+    <div id="qrBox" class="qr-box" aria-label="QR code for the join link"></div>
+    <div class="share-actions">
+      <button id="btnCopyLink" class="btn-secondary"><span data-icon="copy" data-size="18"></span> Copy link</button>
+      <button id="btnShareLink" class="btn-secondary"><span data-icon="share" data-size="18"></span> Share</button>
+    </div>
+    <p class="status-line" id="waitStatus"><span class="pulse-dot"></span> Listening for them to join…</p>
+    <p class="hint" id="waitExpiry"></p>
+  </section>
+  <button id="btnCancelWait" class="btn-danger big">Cancel session</button>
+</main>
+
+<!-- ============ LIVE ============ -->
+<main id="screenLive" class="screen live hidden">
+  <div id="map" aria-label="Live map"></div>
+
+  <div id="turnBanner" class="turn-banner hidden">
+    <span id="turnIcon" data-icon="arrowUp" data-size="30"></span>
+    <div>
+      <div id="turnText">Finding route…</div>
+      <div id="turnSub" class="turn-sub"></div>
+    </div>
+  </div>
+
+  <div id="demoBadge" class="demo-badge hidden">DEMO — simulated friend, nothing shared</div>
+
+  <div class="map-tools">
+    <button class="icon-btn glass" id="btnRecentre" aria-label="Recentre map"><span data-icon="locate" data-size="20"></span></button>
+    <button class="icon-btn glass" id="btnVoice" aria-label="Toggle voice guidance" aria-pressed="false"><span data-icon="volumeOff" data-size="20"></span></button>
+    <button class="icon-btn glass" id="btnSteps" aria-label="Show turn-by-turn steps" aria-expanded="false"><span data-icon="list" data-size="20"></span></button>
+  </div>
+
+  <section id="stepsPanel" class="steps-panel hidden" aria-label="Turn by turn steps">
+    <h3>Turn by turn</h3>
+    <ol id="stepsList"></ol>
+  </section>
+
+  <section class="sheet" aria-label="Session status">
+    <div class="sheet-top">
+      <div class="people">
+        <div class="person">
+          <span id="meAvatar" class="avatar">Me</span>
+          <div><div id="meName" class="person-name">You</div><div id="meStatus" class="person-status">locating…</div></div>
+        </div>
+        <div class="distance-box">
+          <div id="distText" class="dist">—</div>
+          <div id="etaText" class="eta">—</div>
+        </div>
+        <div class="person right">
+          <div><div id="themName" class="person-name">Friend</div><div id="themStatus" class="person-status">waiting…</div></div>
+          <span id="themAvatar" class="avatar">?</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="sheet-controls">
+      <div class="segmented" role="radiogroup" aria-label="Travel mode">
+        <button type="button" id="modeWalk" class="seg selected" aria-pressed="true"><span data-icon="walk" data-size="18"></span> Walk</button>
+        <button type="button" id="modeDrive" class="seg" aria-pressed="false"><span data-icon="car" data-size="18"></span> Drive</button>
+      </div>
+      <button id="btnRadar" class="btn-secondary"><span data-icon="radar" data-size="18"></span> Radar</button>
+      <button id="btnEnd" class="btn-danger">End</button>
+    </div>
+    <p class="sheet-foot">
+      <span id="connStatus" class="conn">Connecting…</span>
+      <span id="sessionClock" class="clock"></span>
+    </p>
+  </section>
+
+  <!-- Radar overlay -->
+  <section id="radarOverlay" class="radar hidden" aria-label="Proximity radar">
+    <button class="icon-btn glass radar-close" id="btnRadarClose" aria-label="Close radar"><span data-icon="x" data-size="20"></span></button>
+    <h3>Proximity radar</h3>
+    <div class="radar-dial">
+      <div class="radar-ring r1"></div><div class="radar-ring r2"></div><div class="radar-ring r3"></div>
+      <div id="radarArrow" class="radar-arrow"><span data-icon="navigation" data-size="54"></span></div>
+      <div class="radar-centre"></div>
+    </div>
+    <div id="radarDist" class="radar-dist">—</div>
+    <div id="radarHint" class="radar-hint">Walk toward the arrow</div>
+    <p class="hint">Arrow uses your compass where available. Pulses get faster as you get closer.</p>
+  </section>
+
+  <!-- Arrival overlay -->
+  <section id="arrivalOverlay" class="arrival hidden" aria-label="Arrival">
+    <div class="arrival-card">
+      <span class="arrival-icon" data-icon="heart" data-size="46"></span>
+      <h3 id="arrivalTitle">You found each other!</h3>
+      <p id="arrivalSub">You're within a few steps. Look up — they're right here.</p>
+      <button id="btnArrivalKeep" class="btn-secondary">Keep session open</button>
+      <button id="btnArrivalEnd" class="btn-primary">End session</button>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script src="icons.js"></script>
+<script src="geo.js"></script>
+<script src="leaflet.js"></script>
+<script src="qrcode.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
