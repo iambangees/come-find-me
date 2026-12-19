@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Come Find Me — find each other, live</title>
-<meta name="description" content="Temporary, mutual, consent-first live location. Share a code, your person gets guided to you turn by turn. Nothing stored on a server.">
+<meta name="description" content="Temporary, mutual, consent-first live location. Share a link, your person gets guided to you turn by turn. Direct phone-to-phone where possible; no location history stored.">
 <meta name="theme-color" content="#0b1220">
 <meta property="og:title" content="Come Find Me">
 <meta property="og:description" content="Find each other live — temporary, mutual, consent-first. Turn-by-turn guidance to your person.">
@@ -43,6 +43,15 @@
     </div>
   </section>
 
+  <section id="rejoinBanner" class="card rejoin hidden" aria-label="Rejoin session">
+    <h2><span data-icon="radar" data-size="19"></span> Session still open</h2>
+    <p class="hint" id="rejoinText"></p>
+    <div class="share-actions">
+      <button id="btnRejoin" class="btn-secondary">Rejoin session</button>
+      <button id="btnDiscardSession" class="btn-ghost">Discard</button>
+    </div>
+  </section>
+
   <button id="btnHost" class="btn-primary big">
     <span data-icon="navigation" data-size="22"></span> Come find me
   </button>
@@ -54,7 +63,7 @@
       <input id="joinCode" type="text" maxlength="6" placeholder="CODE" autocapitalize="characters" autocomplete="off" aria-label="Session code">
       <button id="btnJoin" class="btn-secondary">Join</button>
     </div>
-    <p class="hint" id="joinHint">Enter the 6-letter code they shared with you. You'll both see each other — it's mutual.</p>
+    <p class="hint" id="joinHint">Open the invite link they shared with you (it carries the code + a private key). You'll both see each other — it's mutual.</p>
   </section>
 
   <button id="btnDemo" class="btn-ghost big">
@@ -65,7 +74,8 @@
   <section class="card honest" aria-label="How it works">
     <h2><span data-icon="shield" data-size="19"></span> How it works, honestly</h2>
     <ul>
-      <li>Location travels <strong>phone-to-phone</strong> (WebRTC). No server stores where you are; a free signalling service only introduces the two phones.</li>
+      <li>Location travels <strong>phone-to-phone</strong> (WebRTC) whenever your networks allow it. Some mobile networks block direct links — then positions pass briefly through our relay and are deleted right after. The app always tells you which one is live, and no history is ever stored.</li>
+      <li>Dropped connection or accidental refresh? It reconnects on its own, and you can rejoin the same session.</li>
       <li>Both sides consent, both sides see each other. Either person can end it instantly.</li>
       <li>Sessions expire on their own. No history, no tracking after.</li>
       <li>Keep the screen on during a session — browsers pause GPS when the phone locks. Accuracy is usually 5–20 m in a city, and you need mobile data.</li>
@@ -153,6 +163,7 @@
       <span id="connStatus" class="conn">Connecting…</span>
       <span id="sessionClock" class="clock"></span>
     </p>
+    <p class="conn-sub" id="connSub"></p>
   </section>
 
   <!-- Radar overlay -->
@@ -185,6 +196,7 @@
 
 <script src="icons.js"></script>
 <script src="geo.js"></script>
+<script src="connection.js"></script>
 <script src="leaflet.js"></script>
 <script src="qrcode.min.js"></script>
 <script src="app.js"></script>

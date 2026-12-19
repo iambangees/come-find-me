@@ -129,8 +129,19 @@ input[type=text]::placeholder{color:#5f7089}
 .seg.selected{background:rgba(45,212,191,.2);color:var(--text)}
 .sheet-foot{max-width:640px;margin:11px auto 0;display:flex;justify-content:space-between;gap:10px;
   color:var(--muted);font-size:.8rem}
+.conn{display:inline-flex;align-items:center;gap:7px;font-weight:600}
 .conn.ok{color:var(--accent)}
 .conn.bad{color:#ff9d9b}
+.conn.wait{color:var(--accent2)}
+.conn-dot{width:9px;height:9px;border-radius:50%;background:currentColor;flex:none}
+.conn.ok .conn-dot{box-shadow:0 0 0 0 rgba(45,212,191,.55);animation:connPulse 2s infinite}
+.conn.wait .conn-dot,.conn.bad .conn-dot{animation:connBlink 1s infinite}
+@keyframes connPulse{0%{box-shadow:0 0 0 0 rgba(45,212,191,.55)}70%{box-shadow:0 0 0 8px rgba(45,212,191,0)}100%{box-shadow:0 0 0 0 rgba(45,212,191,0)}}
+@keyframes connBlink{0%,100%{opacity:1}50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.conn-dot{animation:none!important}}
+.conn-sub{max-width:640px;margin:5px auto 0;color:var(--muted);font-size:.76rem;line-height:1.45}
+.rejoin{border-color:rgba(45,212,191,.45)}
+.rejoin .share-actions{justify-content:flex-start}
 
 /* map markers */
 .cfm-marker{background:none;border:none}
