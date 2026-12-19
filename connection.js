@@ -25,10 +25,16 @@
   }
 
   var RELAY_BASE = "https://come-find-me-relay.iambangees.workers.dev";
-  var FALLBACK_AFTER_MS = 12000;   // no P2P in 12 s -> start relay
+  /* Optional mirror on a different domain: some Nigerian carrier paths
+     cannot reach *.workers.dev (seen before on the owner's phone). If the
+     primary fails repeatedly the client fails over to the mirror, which
+     proxies to the same relay. Deploy steps in RELAY_SETUP.md. */
+  var RELAY_BASES = [RELAY_BASE, "https://come-find-me-api.vercel.app"];
+  var FALLBACK_AFTER_MS = 0;       // relay starts immediately, P2P upgrades (2026-12-19 fix:
+                                 // waiting 12s + silent relay failure = phones never met)
   var HEARTBEAT_MS = 4000;         // ping cadence on the live transport
   var STALE_MS = 13000;            // no sign of life -> treat as dropped
-  var RELAY_POLL_MS = 3000;        // relay post+poll cadence
+  var RELAY_POLL_MS = 2500;        // relay post+poll cadence
   var DIAL_TIMEOUT_MS = 10000;     // one dial attempt gets 10 s to open
 
   /* Exponential backoff with optional jitter. attempt 0,1,2... ->
@@ -136,17 +142,18 @@
     return s;
   }
 
-  /* Relay payload the client posts. Position is included only once the
-     other person is known to be in the session (seenOther) — before that
-     it is presence only, so a mistyped code never leaks a location. */
+  /* Relay payload the client posts. Position is included from the first
+     post: the 32-hex invite token is the credential, so only the person
+     holding the invite link/QR can read it. (The old presence-only gate
+     added round-trips and could deadlock when a post was lost.) */
   function relayPayload(state, seenOther) {
     var p = {
       code: state.code, role: state.mode, token: state.token,
       name: state.name, colour: state.colour,
       startedAt: state.startedAt, expiryMin: state.expiryMin,
-      ts: Date.now()
+      ts: Date.now(), peerId: state.peerId || null
     };
-    if (seenOther && state.me) {
+    if (state.me) {
       p.lat = state.me.lat; p.lng = state.me.lng;
       p.acc = state.me.acc; p.speed = state.me.speed;
       p.posTs = state.me.ts;
@@ -157,9 +164,45 @@
     return !!(pos && pos.receivedAt && (now - pos.receivedAt) < 20000);
   }
 
+  /* Parse a scanned QR / pasted invite: full URL with join+t, or bare
+     "CODE token" text. Returns {code, token} or null. */
+  function parseInvite(text) {
+    if (!text) return null;
+    var str = String(text).trim();
+    var m = str.match(/[?&]join=([A-Za-z0-9]{6})[^\s]*?[?&]t=([a-f0-9]{32})/) ||
+            str.match(/[?&]t=([a-f0-9]{32})[^\s]*?[?&]join=([A-Za-z0-9]{6})/);
+    if (m) {
+      var code = (m[1].length === 6 ? m[1] : m[2]).toUpperCase();
+      var token = m[1].length === 32 ? m[1] : m[2];
+      return { code: code, token: token };
+    }
+    m = str.match(/\b([A-Za-z0-9]{6})\b[^a-f0-9]*([a-f0-9]{32})\b/);
+    if (m) return { code: m[1].toUpperCase(), token: m[2] };
+    return null;
+  }
+
+  /* Bounded diagnostics ring buffer (tap status in app to view/copy).
+     Never log tokens or positions into it. */
+  function makeDiagLog(limit) {
+    var lines = [], cap = limit || 80;
+    return {
+      add: function (msg, now) {
+        var t = new Date(now || Date.now());
+        var stamp = ("0" + t.getHours()).slice(-2) + ":" +
+          ("0" + t.getMinutes()).slice(-2) + ":" +
+          ("0" + t.getSeconds()).slice(-2);
+        lines.push(stamp + " " + msg);
+        if (lines.length > cap) lines.splice(0, lines.length - cap);
+      },
+      lines: function () { return lines.slice(); },
+      text: function () { return lines.join("\n"); }
+    };
+  }
+
   return {
+    parseInvite: parseInvite, makeDiagLog: makeDiagLog,
     ICE_SERVERS: ICE_SERVERS, peerOptions: peerOptions,
-    RELAY_BASE: RELAY_BASE,
+    RELAY_BASE: RELAY_BASE, RELAY_BASES: RELAY_BASES,
     FALLBACK_AFTER_MS: FALLBACK_AFTER_MS, HEARTBEAT_MS: HEARTBEAT_MS,
     STALE_MS: STALE_MS, RELAY_POLL_MS: RELAY_POLL_MS,
     DIAL_TIMEOUT_MS: DIAL_TIMEOUT_MS,

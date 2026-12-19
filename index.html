@@ -63,7 +63,8 @@
       <input id="joinCode" type="text" maxlength="6" placeholder="CODE" autocapitalize="characters" autocomplete="off" aria-label="Session code">
       <button id="btnJoin" class="btn-secondary">Join</button>
     </div>
-    <p class="hint" id="joinHint">Open the invite link they shared with you (it carries the code + a private key). You'll both see each other — it's mutual.</p>
+    <button id="btnScan" class="btn-primary" style="width:100%;margin-top:12px"><span data-icon="scan" data-size="20"></span> Scan their QR — join instantly</button>
+    <p class="hint" id="joinHint">Fastest: scan their QR or open the invite link they shared (it joins you automatically). The code alone can't join — it needs the link/QR key. You'll both see each other — it's mutual.</p>
   </section>
 
   <button id="btnDemo" class="btn-ghost big">
@@ -74,7 +75,7 @@
   <section class="card honest" aria-label="How it works">
     <h2><span data-icon="shield" data-size="19"></span> How it works, honestly</h2>
     <ul>
-      <li>Location travels <strong>phone-to-phone</strong> (WebRTC) whenever your networks allow it. Some mobile networks block direct links — then positions pass briefly through our relay and are deleted right after. The app always tells you which one is live, and no history is ever stored.</li>
+      <li>To connect instantly, positions first pass briefly through our relay (in memory only, deleted right after), then upgrade to a direct <strong>phone-to-phone</strong> link whenever your networks allow it. The app always tells you which one is live, and no history is ever stored. Tap the connection status anytime to see exactly what's happening.</li>
       <li>Dropped connection or accidental refresh? It reconnects on its own, and you can rejoin the same session.</li>
       <li>Both sides consent, both sides see each other. Either person can end it instantly.</li>
       <li>Sessions expire on their own. No history, no tracking after.</li>
@@ -98,6 +99,8 @@
     <p class="hint">Share this code or link. When they join, you'll both appear on the map.</p>
     <div id="shareCode" class="share-code" aria-label="Session code">------</div>
     <div id="qrBox" class="qr-box" aria-label="QR code for the join link"></div>
+    <p class="hint">They scan this QR or open the link — joining is instant.</p>
+    <input id="shareLinkField" class="link-field" type="text" readonly aria-label="Invite link" onclick="this.select()">
     <div class="share-actions">
       <button id="btnCopyLink" class="btn-secondary"><span data-icon="copy" data-size="18"></span> Copy link</button>
       <button id="btnShareLink" class="btn-secondary"><span data-icon="share" data-size="18"></span> Share</button>
@@ -193,6 +196,28 @@
 </main>
 
 <div id="toast" class="toast hidden" role="status"></div>
+
+<!-- QR scanner overlay -->
+<section id="scanOverlay" class="scan-overlay hidden" aria-label="Scan QR code">
+  <button class="icon-btn glass scan-close" id="btnScanClose" aria-label="Close scanner"><span data-icon="x" data-size="20"></span></button>
+  <h3>Scan their QR</h3>
+  <div class="scan-frame"><video id="scanVideo" playsinline muted></video><div class="scan-line"></div></div>
+  <p class="hint" id="scanHint">Point the camera at their QR code</p>
+</section>
+
+<!-- Diagnostics overlay -->
+<section id="diagOverlay" class="diag-overlay hidden" aria-label="Connection diagnostics">
+  <div class="diag-card">
+    <div class="diag-head">
+      <h3><span data-icon="activity" data-size="19"></span> Connection details</h3>
+      <button class="icon-btn" id="btnDiagClose" aria-label="Close diagnostics"><span data-icon="x" data-size="18"></span></button>
+    </div>
+    <p class="hint" id="diagSummary"></p>
+    <pre id="diagLog" class="diag-log"></pre>
+    <button id="btnDiagCopy" class="btn-secondary" style="width:100%">Copy diagnostics</button>
+    <p class="hint">No location or invite key is ever included in this log.</p>
+  </div>
+</section>
 
 <script src="icons.js"></script>
 <script src="geo.js"></script>

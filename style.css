@@ -184,3 +184,43 @@ input[type=text]::placeholder{color:#5f7089}
   .hero-mark,.pulse-dot,.arrival-card{animation:none}
   .radar-arrow{transition:none}
 }
+
+/* --- 2026-12-19 debug fixes --- */
+.qr-box{width:min(248px,78vw)}
+.qr-box svg{display:block;width:100%;height:auto}
+.link-field{width:100%;margin:12px 0 4px;padding:11px 13px;border-radius:12px;
+  border:1px solid var(--line);background:rgba(0,0,0,.28);color:var(--muted);
+  font-size:.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sheet-controls{min-width:0}
+.sheet-controls .segmented{min-width:0}
+.sheet-controls .seg{min-width:0;padding:9px 4px;gap:5px}
+.sheet-controls .btn-secondary,.sheet-controls .btn-danger{padding:13px 13px;flex:none}
+@media (max-width:380px){
+  .sheet{padding-left:10px;padding-right:10px}
+  .sheet-controls{gap:7px}
+  .sheet-controls .seg{font-size:.9rem}
+  .sheet-controls .btn-secondary,.sheet-controls .btn-danger{padding:12px 10px}
+  .avatar{width:40px;height:40px}
+}
+#connStatus,#waitStatus{cursor:pointer}
+.scan-overlay{position:fixed;inset:0;z-index:800;background:rgba(5,10,18,.96);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center}
+.scan-overlay h3{margin:0 0 16px;font-size:1.25rem}
+.scan-close{position:absolute;top:calc(14px + env(safe-area-inset-top));right:14px}
+.scan-frame{position:relative;width:min(82vw,340px);aspect-ratio:1;border-radius:20px;overflow:hidden;
+  border:2px solid var(--accent);background:#000}
+.scan-frame video{width:100%;height:100%;object-fit:cover}
+.scan-line{position:absolute;left:8%;right:8%;height:3px;border-radius:3px;background:var(--accent);
+  box-shadow:0 0 14px var(--accent);animation:scanSweep 1.8s ease-in-out infinite alternate}
+@keyframes scanSweep{from{top:10%}to{top:88%}}
+@media (prefers-reduced-motion:reduce){.scan-line{animation:none;top:50%}}
+.diag-overlay{position:fixed;inset:0;z-index:850;background:rgba(5,10,18,.78);backdrop-filter:blur(4px);
+  display:grid;place-items:center;padding:16px}
+.diag-card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);
+  border-radius:20px;padding:18px;max-width:520px;width:100%;max-height:88dvh;display:flex;flex-direction:column}
+.diag-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.diag-head h3{margin:0;display:flex;align-items:center;gap:8px;font-size:1.05rem}
+.diag-head h3 [data-icon]{color:var(--accent)}
+.diag-log{background:rgba(0,0,0,.4);border:1px solid var(--line);border-radius:12px;padding:12px;
+  font-size:.74rem;line-height:1.6;color:#c7d5ea;overflow:auto;white-space:pre-wrap;word-break:break-word;
+  min-height:140px;margin:12px 0}
