@@ -1,0 +1,1 @@
+{"rewrites":[{"destination":"https://come-find-me-relay.iambangees.workers.dev/$1","source":"/(.*)"}]}
