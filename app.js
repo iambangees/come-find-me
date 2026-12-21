@@ -959,7 +959,7 @@
     try { localStorage.removeItem("cfm-session"); } catch (e) {}
   }
   if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {
-    navigator.serviceWorker.register("sw.js").catch(function () {});
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(function (r) { r.update().catch(function () {}); }).catch(function () {});
   }
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden && state.mode) {
@@ -1062,3 +1062,11 @@
   window.__cfm = { state: state, diag: diag, onScanned: onScanned, openDiag: openDiag, onPositions: onPositions, endSession: endSession,
     startRelay: startRelay, dial: dial, join: join };
 })();
+
+/* SW update: reload once when a new version takes over. */
+if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {
+  var __hadSW = !!navigator.serviceWorker.controller, __relSW = false;
+  navigator.serviceWorker.addEventListener("controllerchange", function () {
+    if (__hadSW && !__relSW) { __relSW = true; location.reload(); }
+  });
+}
