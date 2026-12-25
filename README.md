@@ -31,8 +31,8 @@ connects. Heartbeat ping + stale detection, exponential-backoff redial
 (guest retries until host appears; host can dial back), and refresh rejoin
 (session code/role/token persisted locally, never positions).
 
-Relay deploy is a one-time owner step — see `RELAY_SETUP.md`. Until then the
-fallback can't answer and direct-only behaviour applies.
+The relay Worker lives in `relay/` — see `RELAY_SETUP.md` for how it is
+deployed and configured.
 
 Honest limits (also in the UI): keep the screen on during a session (browsers
 pause GPS when the phone locks), GPS accuracy is typically 5–20 m in a city,
